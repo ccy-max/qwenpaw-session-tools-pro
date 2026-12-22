@@ -209,10 +209,12 @@
    * 两个来源（均已实测确认）：
    * 1. React 内存消息 store（Context value 挂 clearSessionMessages/
    *    setMessages）——从 root fiber 遍历找到后清空；
-   * 2. localStorage 的 qwenpaw_pending_user_msg_{sessionId}——宿主把
+   * 2. localStorage 的 qwenpaw_pending_user_msg_{sessionId}——≤2.2 的宿主把
    *    待确认的用户消息持久化在这里，reload 后会恢复成气泡（这是
    *    「回退后消息还在、硬刷新也删不掉」的真正根因，BOOS DevTools 定位）。
    *    key 按 chat_id 存（URL 里的 chatId），当前与目标会话都清。
+   *    注意：2.3+ 宿主已不再用这个 key（改内存态 status=pending/submitting），
+   *    这一步退化为无害空操作，保留只为兼容老版本。
    * 全部 best-effort，失败退化为原硬刷新行为。
    */
   function purgeMessageCache(sessionId) {

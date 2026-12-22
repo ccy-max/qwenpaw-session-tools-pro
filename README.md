@@ -1,6 +1,6 @@
 # ⚡ 会话增强 Pro (SessionToolsPro)
 
-> 会话管理增强插件（v3.0.5）｜插件 ID：`session-tools-pro`
+> 会话管理增强插件（v3.1.0）｜插件 ID：`session-tools-pro`
 > 在 QwenPaw 会话里为**每条消息气泡**挂上「撤回 / 删除 / 回退 / 分叉」操作，并补齐 `/undo` 反悔能力——所有破坏性操作**先快照后写入**，误删一键还原，**零重启热安装**。
 >
 > - **本项目基于 [qwenpaw-plugin-session-tools](https://platform.agentscope.io/plugins/qwenpaw-plugin-session-tools)（作者 [one-sixth](https://github.com/one-sixth)，v2.4.0）增强二次开发**，保留原版全部能力，重写前端交互并加固数据安全性，差异见[版本更新摘要](#版本更新摘要)
@@ -59,7 +59,7 @@
 到 [Releases](https://github.com/ccy-max/qwenpaw-session-tools-pro/releases) 下载 `session-tools-pro-v<版本>.zip`：
 
 ```bash
-qwenpaw plugin install ./session-tools-pro-v3.0.5.zip --force
+qwenpaw plugin install ./session-tools-pro-v3.1.0.zip --force
 ```
 
 **方式二：源码目录**
@@ -74,7 +74,7 @@ QwenPaw 运行中会**热加载**（无需重启）。装完**硬刷新控制台
 验证：
 
 ```bash
-qwenpaw plugin list   # 应看到 会话增强 Pro (v3.0.5)
+qwenpaw plugin list   # 应看到 会话增强 Pro (v3.1.0)
 ```
 
 > ⚠️ 若装过上游原版 `qwenpaw-plugin-session-tools`，**必须先卸载**再装本插件——两者 slash 命令（`/rewind` 等）与 HTTP 前缀重叠，共存会注册冲突。
@@ -184,13 +184,30 @@ ctx.data.created_at (Unix 秒)                        → ② 时间匹配（严
 | 撤销通知 | 重新弹出带「撤销」按钮的 notification |
 | 分叉跳转目标 | 侧栏列表拉出后派发 `qwenpaw:sidebar-select-session` 跳入新会话 |
 
-### 会话文件
+### 存储后端（双后端自适应）
 
-```
-{workspace_dir}/sessions/{channel}/{user_id}_{sanitized_session_id}.json
-```
+插件启动时探测 `workspace.transcript_store`：
 
-兼容新旧两种格式：新 `agent.state.context`（Msg dict 列表）、旧 `agent.memory.content`（`[msg_dict, extra]` 对列表），自动检测。
+| 宿主版本 | 存储 | 插件实现 |
+|---|---|---|
+| 2.3+ | SQLite：`transcripts/{storage_id}.db` + `transcript_catalog.db` | `backend/store_db.py` → `TranscriptOperator` |
+| ≤2.2 | JSON：`sessions/{channel}/{uid}_{sid}.json` | `backend/session_ops.py` → `SessionOperator` |
+
+SQLite 后端的几个关键点（都是踩过的坑）：
+
+- **两套消息 id**：UI 渲染用 `transcript_messages`（与 `transcript_blocks` 关联），agent 记忆是
+  `session_runtime.state_json` 的 `agent.state.context`，两者 id 完全不同（实测交集为 0）。
+  回退必须同时处理，否则"界面删了、模型还记得"。
+- **删除语义**：被删消息打 `superseded_at`；整轮删空的再追加 `turn.excluded` 事实并删掉
+  `transcript_turns` 行。宿主投影按 `superseded_at IS NULL` + `JOIN transcript_turns` 过滤，
+  所以这样界面立刻不可见，且与宿主的「轮次被替换」逻辑一致。
+- **legacy turn 无 revision**：从 JSON 迁移来的轮次没有 `turn_context_revision`，宿主的
+  `fork_at_turn` 会拒绝；插件自动退化为「整库克隆 + 裁到边界轮次」。
+- **快照是 .db**：走宿主的 `export_session_database` / `restore_session_database`，
+  带 `integrity_check`，比直接拷文件安全。
+
+JSON 后端兼容新旧两种格式：新 `agent.state.context`（Msg dict 列表）、
+旧 `agent.memory.content`（`[msg_dict, extra]` 对列表），自动检测。
 
 ---
 
@@ -220,6 +237,13 @@ v3.0.3 已修复（宿主 localStorage `pending_user_msg` 残留，刷新前自�
 ---
 
 ## 版本更新摘要
+
+### v3.1.0 (2026-12-22)
+
+- **适配 QwenPaw 2.3.1**：新增 SQLite transcript 存储后端（`backend/store_db.py`），自动探测、双后端并存；回退/删除/快照/分叉全部在新存储上重做并实测通过（UI / 插件 / agent 记忆三方一致）
+- 记忆同步：时间戳裁剪 + 同秒「角色+文本」尾部兜底，避免界面删了模型还记得
+- 分叉：`fork_at_turn` 优先，legacy turn 自动退化克隆+截断
+- 兼容区间补到 `>=2.0.0, <2.4.0`
 
 ### v3.0.5 (2026-10-11)
 

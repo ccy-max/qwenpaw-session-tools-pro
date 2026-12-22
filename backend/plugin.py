@@ -51,11 +51,25 @@ async def _get_workspace_dir(request: Request) -> Path:
     return Path(ws.workspace_dir).expanduser().resolve()
 
 
-def _ensure_operator(workspace_dir: Path) -> SessionOperator:
-    """获取或创建对应工作区的 SessionOperator。"""
-    key = str(workspace_dir.resolve())
+def _ensure_operator(workspace_dir: Path, workspace=None) -> SessionOperator:
+    """获取或创建对应工作区的 operator。
+
+    2.3.x 起宿主把会话存到 SQLite transcript（workspace.transcript_store），
+    此时用 TranscriptOperator；老宿主没有该属性，继续走 JSON 版 SessionOperator。
+    """
+    key = str(Path(workspace_dir).resolve())
     if key not in _operators:
-        _operators[key] = SessionOperator(workspace_dir)
+        op = None
+        if workspace is not None and getattr(workspace, "transcript_store", None) is not None:
+            try:
+                from .store_db import TranscriptOperator
+
+                op = TranscriptOperator(workspace)
+                logger.info("存储后端: SQLite transcript (QwenPaw 2.3+)")
+            except Exception:
+                logger.warning("TranscriptOperator 初始化失败，回退 JSON 后端", exc_info=True)
+                op = None
+        _operators[key] = op or SessionOperator(Path(workspace_dir))
     return _operators[key]
 
 
@@ -117,6 +131,15 @@ async def _resolve_ids(
     文件名规则（SafeJSONSession）：sessions/{channel}/{uid}_{sid}.json
     或 sessions/{channel}/{sid}.json（uid 与 sid 相同或为空时）。
     """
+    # SQLite 后端：身份来自宿主 catalog；legacy JSON 会话先触发迁移
+    if hasattr(op, "resolve_route"):
+        resolved = op.resolve_route(session_id, user_id, channel)
+        if hasattr(op, "ensure_session"):
+            await op.ensure_session(session_id, resolved[0], resolved[1])
+            resolved = op.resolve_route(session_id, resolved[0], resolved[1])
+        if resolved and resolved[0] and resolved[1]:
+            return resolved
+
     if user_id and channel:
         return user_id, channel
 
@@ -235,7 +258,7 @@ async def _handle_noreply_slash(ctx, args: str) -> Msg | None:
         return Msg(name="system", role="assistant",
                    content=[TextBlock(type="text", text="❌ 无法获取工作区路径")])
 
-    op = _ensure_operator(workspace_dir)
+    op = _ensure_operator(workspace_dir, getattr(ctx, "workspace", None))
     request = getattr(ctx, "request", None)
     user_id = getattr(request, "user_id", "") or ""
     channel = getattr(request, "channel", "") or ""
@@ -287,7 +310,7 @@ async def _handle_rewind_slash(ctx, args: str) -> Msg | None:
         return Msg(name="system", role="assistant",
                    content=[TextBlock(type="text", text="❌ 无法获取工作区路径")])
 
-    op = _ensure_operator(workspace_dir)
+    op = _ensure_operator(workspace_dir, getattr(ctx, "workspace", None))
     request = getattr(ctx, "request", None)
     user_id = getattr(request, "user_id", "") or ""
     channel = getattr(request, "channel", "") or ""
@@ -322,7 +345,7 @@ async def _handle_fork_slash(ctx, args: str) -> Msg | None:
         return Msg(name="system", role="assistant",
                    content=[TextBlock(type="text", text="❌ 无法获取工作区路径")])
 
-    op = _ensure_operator(workspace_dir)
+    op = _ensure_operator(workspace_dir, getattr(ctx, "workspace", None))
     request = getattr(ctx, "request", None)
     user_id = getattr(request, "user_id", "") or ""
     channel = getattr(request, "channel", "") or ""
@@ -388,7 +411,7 @@ async def _handle_regen_slash(ctx, args: str) -> Msg | None:
         return Msg(name="system", role="assistant",
                    content=[TextBlock(type="text", text="❌ 无法获取工作区路径")])
 
-    op = _ensure_operator(workspace_dir)
+    op = _ensure_operator(workspace_dir, getattr(ctx, "workspace", None))
     request = getattr(ctx, "request", None)
     user_id = getattr(request, "user_id", "") or ""
     channel = getattr(request, "channel", "") or ""
@@ -438,7 +461,7 @@ async def _handle_undo_slash(ctx, args: str) -> Msg | None:
         return Msg(name="system", role="assistant",
                    content=[TextBlock(type="text", text="❌ 无法获取工作区路径")])
 
-    op = _ensure_operator(workspace_dir)
+    op = _ensure_operator(workspace_dir, getattr(ctx, "workspace", None))
     request = getattr(ctx, "request", None)
     user_id = getattr(request, "user_id", "") or ""
     channel = getattr(request, "channel", "") or ""
@@ -480,8 +503,9 @@ async def http_rewind(request: Request, session_id: str,
     点助手气泡时不再回填 AI 文本，统一回填本轮用户提问。
     """
     try:
-        ws_dir = await _get_workspace_dir(request)
-        op = _ensure_operator(ws_dir)
+        ws = await _get_workspace(request)
+        ws_dir = Path(ws.workspace_dir).expanduser().resolve()
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
 
         file_idx, _target = await _locate_message(
@@ -524,8 +548,9 @@ async def http_regen(request: Request, session_id: str,
     "先删文件再 DOM 模拟发送" 的丢数据风险；失败可凭 undo_id 还原。
     """
     try:
-        ws_dir = await _get_workspace_dir(request)
-        op = _ensure_operator(ws_dir)
+        ws = await _get_workspace(request)
+        ws_dir = Path(ws.workspace_dir).expanduser().resolve()
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
 
         file_idx, _target = await _locate_message(
@@ -574,7 +599,7 @@ async def http_fork(request: Request, session_id: str,
     try:
         ws = await _get_workspace(request)
         ws_dir = Path(ws.workspace_dir).expanduser().resolve()
-        op = _ensure_operator(ws_dir)
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
 
         file_idx, _target = await _locate_message(
@@ -615,7 +640,10 @@ async def http_fork(request: Request, session_id: str,
             logger.warning("fork: workspace 无 chat_manager，新会话未注册到列表")
 
         session_name = f"Fork: {src_name or session_id}"
-        session_path = str(ws_dir / "sessions" / channel / f"{sanitize_filename(user_id)}_{sanitize_filename(new_id)}.json")
+        if hasattr(op, "session_path"):
+            session_path = op.session_path(new_id)
+        else:
+            session_path = str(ws_dir / "sessions" / channel / f"{sanitize_filename(user_id)}_{sanitize_filename(new_id)}.json")
 
         return {"success": True, "new_session_id": new_id, "messages": len(truncated),
                 "session_name": session_name, "session_path": session_path,
@@ -642,8 +670,9 @@ async def http_delete_message(request: Request, session_id: str,
     直到下一条 user 消息为止。替代原版只删"相邻一对"的逻辑。
     """
     try:
-        ws_dir = await _get_workspace_dir(request)
-        op = _ensure_operator(ws_dir)
+        ws = await _get_workspace(request)
+        ws_dir = Path(ws.workspace_dir).expanduser().resolve()
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
 
         file_idx, _target = await _locate_message(
@@ -683,8 +712,9 @@ async def http_undo(request: Request, session_id: str,
                     snapshot_id: str = Query(default="")):
     """还原会话到指定快照（缺省 = 最近一份）。"""
     try:
-        ws_dir = await _get_workspace_dir(request)
-        op = _ensure_operator(ws_dir)
+        ws = await _get_workspace(request)
+        ws_dir = Path(ws.workspace_dir).expanduser().resolve()
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
 
         snap_id = snapshot_id.strip()
@@ -710,8 +740,9 @@ async def http_list_snapshots(request: Request, session_id: str,
                               user_id: str = Query(default=""), channel: str = Query(default="")):
     """列出会话快照 ID（新的在前）。"""
     try:
-        ws_dir = await _get_workspace_dir(request)
-        op = _ensure_operator(ws_dir)
+        ws = await _get_workspace(request)
+        ws_dir = Path(ws.workspace_dir).expanduser().resolve()
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
         return {"success": True, "snapshots": op.list_snapshots(session_id, user_id, channel)}
     except Exception as e:
@@ -728,8 +759,9 @@ async def http_get_message(request: Request, session_id: str,
                            role: str = Query(default="")):
     """获取消息详情：按 original_id 或 created_at 查找消息，返回完整 JSON。"""
     try:
-        ws_dir = await _get_workspace_dir(request)
-        op = _ensure_operator(ws_dir)
+        ws = await _get_workspace(request)
+        ws_dir = Path(ws.workspace_dir).expanduser().resolve()
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
 
         file_idx, target_msg = await _locate_message(
@@ -756,8 +788,9 @@ async def http_session_info(request: Request, session_id: str,
                             channel: str = Query(default="")):
     """获取会话信息。"""
     try:
-        ws_dir = await _get_workspace_dir(request)
-        op = _ensure_operator(ws_dir)
+        ws = await _get_workspace(request)
+        ws_dir = Path(ws.workspace_dir).expanduser().resolve()
+        op = _ensure_operator(ws_dir, ws)
         user_id, channel = await _resolve_ids(op, session_id, user_id, channel)
         messages = await op.get_messages(session_id, user_id, channel)
 

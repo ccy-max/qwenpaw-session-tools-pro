@@ -1,5 +1,23 @@
 # 更新日志
 
+## v3.1.0 (2026-12-22)
+- **适配 QwenPaw 2.3.1**：宿主把会话存储从 JSON 文件换成了 SQLite
+  （`transcripts/{storage_id}.db` + `transcript_catalog.db`），插件新增
+  `backend/store_db.py`（`TranscriptOperator`），自动检测存储后端：
+  有 `workspace.transcript_store` 走 SQLite，否则继续走原 JSON 路径
+- 读：UI 消息取 `transcript_messages` × `transcript_blocks`（宿主真正渲染的数据源，
+  与 agent 内存 context 是两套 id，插件不混用）
+- 回退/删除：被删消息打 `superseded_at`，整轮删空的再追加 `turn.excluded`
+  事实并移除 turn 行——与宿主「轮次被替换」的投影语义一致，界面即时消失
+- 记忆同步：按边界时间戳裁 `agent.state.context`，并对同秒时间戳用
+  「角色+文本」从尾部兜底清理，避免"界面删了、模型还记得"
+- 快照/还原：改用宿主 `export_session_database` / `restore_session_database`
+  （自带完整性校验），快照为 `.db` 文件
+- 分叉：优先 `catalog.fork_at_turn`；legacy turn 没有 runtime revision 时
+  自动退化为「整库克隆 + 裁到边界轮次」
+- 声明兼容区间 `>=2.0.0, <2.4.0`（2.3.1 的宿主仍会临时禁用上限校验，
+  本次把 max 补到 2.4.0 以反映真实支持范围）
+
 ## v3.0.5 (2026-10-11)
 - 通知弹窗增加自动关闭倒计时提示：右上角显示「Ns 后自动关闭」并每秒递减，
   到点自动消失；倒计时由插件 setInterval 全权接管（antd duration 在悬浮时
