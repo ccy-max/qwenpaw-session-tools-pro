@@ -3,7 +3,7 @@
   "name": "会话增强 Pro",
   "version": "3.1.0",
   "type": "command",
-  "description": "会话增强 Pro (SessionToolsPro) — QwenPaw 会话管理插件：快照/undo、并发防覆盖、轮次感知删除、antd 化气泡按钮；兼容 2.3+ 的 SQLite transcript 存储与 2.2 及更早的 JSON 存储",
+  "description": "会话增强 Pro (SessionToolsPro) — QwenPaw 会话管理插件（要求 QwenPaw 2.3+）：快照/undo、并发防覆盖、轮次感知删除、antd 化气泡按钮，基于 SQLite transcript 存储",
   "author": "Zero",
   "entry": {
     "backend": "backend/plugin.py",
@@ -11,7 +11,7 @@
   },
   "dependencies": [],
   "qwenpaw_version": {
-    "min": "2.0.0",
+    "min": "2.3.0",
     "max": "2.4.0"
   }
 }

@@ -4,7 +4,7 @@
 > 在 QwenPaw 会话里为**每条消息气泡**挂上「撤回 / 删除 / 回退 / 分叉」操作，并补齐 `/undo` 反悔能力——所有破坏性操作**先快照后写入**，误删一键还原，**零重启热安装**。
 >
 > - **本项目基于 [qwenpaw-plugin-session-tools](https://platform.agentscope.io/plugins/qwenpaw-plugin-session-tools)（作者 [one-sixth](https://github.com/one-sixth)，v2.4.0）增强二次开发**，保留原版全部能力，重写前端交互并加固数据安全性，差异见[版本更新摘要](#版本更新摘要)
-> - **适用版本**：QwenPaw 2.0.0 ~ 2.3.0
+> - **适用版本**：QwenPaw **2.3.0+**（`>=2.3.0, <2.4.0`）；更早版本不保证
 > - **授权**：MIT（上游亦为 MIT，见 [LICENSE](LICENSE)）
 
 ---
@@ -184,14 +184,17 @@ ctx.data.created_at (Unix 秒)                        → ② 时间匹配（严
 | 撤销通知 | 重新弹出带「撤销」按钮的 notification |
 | 分叉跳转目标 | 侧栏列表拉出后派发 `qwenpaw:sidebar-select-session` 跳入新会话 |
 
-### 存储后端（双后端自适应）
+### 存储后端（2.3+ 的 SQLite transcript）
 
-插件启动时探测 `workspace.transcript_store`：
+**只保证 QwenPaw 2.3+。** 插件启动时探测 `workspace.transcript_store`：
 
-| 宿主版本 | 存储 | 插件实现 |
-|---|---|---|
-| 2.3+ | SQLite：`transcripts/{storage_id}.db` + `transcript_catalog.db` | `backend/store_db.py` → `TranscriptOperator` |
-| ≤2.2 | JSON：`sessions/{channel}/{uid}_{sid}.json` | `backend/session_ops.py` → `SessionOperator` |
+| 宿主版本 | 存储 | 插件实现 | 支持状态 |
+|---|---|---|---|
+| 2.3+ | SQLite：`transcripts/{storage_id}.db` + `transcript_catalog.db` | `backend/store_db.py` → `TranscriptOperator` | ✅ 实测支持 |
+| ≤2.2 | JSON：`sessions/{channel}/{uid}_{sid}.json` | `backend/session_ops.py` → `SessionOperator` | ⚠️ 代码保留兜底，不再保证 |
+
+检测不到 `transcript_store` 时会自动回落到 JSON 实现（历史行为），但该路径
+在 2.2 及更早版本上未做回归验证，仅作降级保护。
 
 SQLite 后端的几个关键点（都是踩过的坑）：
 
@@ -206,7 +209,7 @@ SQLite 后端的几个关键点（都是踩过的坑）：
 - **快照是 .db**：走宿主的 `export_session_database` / `restore_session_database`，
   带 `integrity_check`，比直接拷文件安全。
 
-JSON 后端兼容新旧两种格式：新 `agent.state.context`（Msg dict 列表）、
+JSON 兜底路径兼容新旧两种格式：新 `agent.state.context`（Msg dict 列表）、
 旧 `agent.memory.content`（`[msg_dict, extra]` 对列表），自动检测。
 
 ---
@@ -240,10 +243,10 @@ v3.0.3 已修复（宿主 localStorage `pending_user_msg` 残留，刷新前自�
 
 ### v3.1.0 (2026-12-22)
 
-- **适配 QwenPaw 2.3.1**：新增 SQLite transcript 存储后端（`backend/store_db.py`），自动探测、双后端并存；回退/删除/快照/分叉全部在新存储上重做并实测通过（UI / 插件 / agent 记忆三方一致）
+- **适配 QwenPaw 2.3.1**：新增 SQLite transcript 存储后端（`backend/store_db.py`），自动探测；回退/删除/快照/分叉全部在新存储上重做并实测通过（UI / 插件 / agent 记忆三方一致）
 - 记忆同步：时间戳裁剪 + 同秒「角色+文本」尾部兜底，避免界面删了模型还记得
 - 分叉：`fork_at_turn` 优先，legacy turn 自动退化克隆+截断
-- 兼容区间补到 `>=2.0.0, <2.4.0`
+- 声明只保证 **QwenPaw 2.3+**：`qwenpaw_version` 改为 `>=2.3.0, <2.4.0`
 
 ### v3.0.5 (2026-10-11)
 
